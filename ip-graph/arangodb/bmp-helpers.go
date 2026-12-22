@@ -183,23 +183,8 @@ func makeLSSRv6SIDKey(bmpData map[string]interface{}) string {
 		return ""
 	}
 
-	// Handle MTID - can be array or single object
-	mtid := "0"
-	if mtidTLV, exists := bmpData["mt_id_tlv"]; exists {
-		if mtidArray, ok := mtidTLV.([]interface{}); ok && len(mtidArray) > 0 {
-			if mtObj, ok := mtidArray[0].(map[string]interface{}); ok {
-				if mt, ok := mtObj["mt_id"].(float64); ok {
-					mtid = fmt.Sprintf("%.0f", mt)
-				}
-			}
-		} else if mtidObj, ok := mtidTLV.(map[string]interface{}); ok {
-			if mt, ok := mtidObj["mt_id"].(float64); ok {
-				mtid = fmt.Sprintf("%.0f", mt)
-			}
-		}
-	}
-
-	return fmt.Sprintf("%v_%v_%s_%s_%s", protocolID, domainID, igpRouterID, mtid, srv6SID)
+	// Format: ProtocolID_DomainID_IGPRouterID_SRv6SID, same as gobmp-arango (no MT ID)
+	return fmt.Sprintf("%v_%v_%s_%s", protocolID, domainID, igpRouterID, srv6SID)
 }
 
 // makePeerKey creates a key for BGP peer messages

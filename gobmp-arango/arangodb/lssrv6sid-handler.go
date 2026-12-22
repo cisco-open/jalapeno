@@ -33,5 +33,9 @@ type lsSRv6SIDArangoMessage struct {
 }
 
 func (s *lsSRv6SIDArangoMessage) MakeKey() string {
-	return strconv.Itoa(int(s.DomainID)) + "_" + s.IGPRouterID + "_" + s.SRv6SID
+	// The key starts with the protocol ID, like the other ls_* collections. A router running
+	// IS-IS in both levels advertises the same SID at each level (protocol IDs 1 and 2); without
+	// the protocol ID the later message would overwrite the earlier one. The router ID stays in
+	// the key, so the same SID value advertised by two routers (anycast) keeps one document per router.
+	return strconv.Itoa(int(s.ProtocolID)) + "_" + strconv.Itoa(int(s.DomainID)) + "_" + s.IGPRouterID + "_" + s.SRv6SID
 }
