@@ -215,15 +215,17 @@ func makeLSPrefixKey(bmpData map[string]interface{}) string {
 
 // makeLSSRv6SIDKey replicates lsSRv6SIDArangoMessage.MakeKey()
 func makeLSSRv6SIDKey(bmpData map[string]interface{}) string {
+	protocolID, ok0 := bmpData["protocol_id"]
 	domainID, ok1 := bmpData["domain_id"]
 	igpRouterID, ok2 := bmpData["igp_router_id"].(string)
 	srv6SID, ok3 := bmpData["srv6_sid"].(string)
 
-	if !ok1 || !ok2 || !ok3 {
+	if !ok0 || !ok1 || !ok2 || !ok3 {
 		return ""
 	}
 
-	return fmt.Sprintf("%v_%s_%s", domainID, igpRouterID, srv6SID)
+	// Format: ProtocolID_DomainID_IGPRouterID_SRv6SID
+	return fmt.Sprintf("%v_%v_%s_%s", protocolID, domainID, igpRouterID, srv6SID)
 }
 
 func getBMPAction(bmpData map[string]interface{}) string {

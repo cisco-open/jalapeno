@@ -231,6 +231,20 @@ func (a *arangoDB) removeSRv6SIDFromIGPNode(ctx context.Context, key string, srv
 		return fmt.Errorf("error reading IGP node document: %w", err)
 	}
 
+	// A router running IS-IS in both levels has one ls_srv6_sid document per protocol for the
+	// same SID. Keep the SID on the node while any other document for the same router, domain
+	// and SID remains. The match includes the router, because the same SID value can be
+	// advertised by other routers (anycast) and those must not keep it alive here.
+	remaining, err := a.countOtherSRv6SIDDocs(ctx, key, routerID, domainID, srv6SID)
+	if err != nil {
+		return err
+	}
+	if remaining > 0 {
+		glog.V(6).Infof("SRv6 SID %s still advertised by %d other document(s) for router %s, keeping it on IGP node %s",
+			srv6SID, remaining, routerID, meta.Key)
+		return nil
+	}
+
 	// Remove the SID from the SIDS array
 	var updatedSIDs []SID
 	found := false
@@ -255,6 +269,39 @@ func (a *arangoDB) removeSRv6SIDFromIGPNode(ctx context.Context, key string, srv
 
 	glog.V(6).Infof("Removed SRv6 SID %s from IGP node %s", srv6SID, meta.Key)
 	return nil
+}
+
+// countOtherSRv6SIDDocs counts ls_srv6_sid documents for the same router, domain and SID value,
+// excluding the document with the given key.
+func (a *arangoDB) countOtherSRv6SIDDocs(ctx context.Context, key, routerID string, domainID interface{}, srv6SID string) (int, error) {
+	query := `
+		FOR sid IN @@collection
+		FILTER sid._key != @key
+		FILTER sid.igp_router_id == @routerId
+		FILTER sid.domain_id == @domainId
+		FILTER sid.srv6_sid == @srv6SID
+		COLLECT WITH COUNT INTO n
+		RETURN n`
+
+	bindVars := map[string]interface{}{
+		"@collection": a.config.LSSRv6SID,
+		"key":         key,
+		"routerId":    routerID,
+		"domainId":    domainID,
+		"srv6SID":     srv6SID,
+	}
+
+	cursor, err := a.db.Query(ctx, query, bindVars)
+	if err != nil {
+		return 0, fmt.Errorf("failed to count other SRv6 SID documents: %w", err)
+	}
+	defer cursor.Close()
+
+	var n int
+	if _, err := cursor.ReadDocument(ctx, &n); err != nil {
+		return 0, fmt.Errorf("failed to read SRv6 SID document count: %w", err)
+	}
+	return n, nil
 }
 
 // findAndProcessSRv6SIDsForNode finds all SRv6 SIDs for a given node during node processing
