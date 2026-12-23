@@ -50,14 +50,14 @@ type Prefix struct {
 func (a *arangoDB) loadInitialPrefixes(ctx context.Context) error {
 	glog.V(6).Info("Loading initial prefixes...")
 
-	query := fmt.Sprintf("FOR p IN %s RETURN p", "ls_prefix")
+	query := fmt.Sprintf("FOR p IN %s RETURN p", a.config.LSPrefix)
 	cursor, err := a.db.Query(ctx, query, nil)
 	if err != nil {
 		return fmt.Errorf("failed to query ls_prefix collection: %w", err)
 	}
 	defer cursor.Close()
 
-	count := 0
+	var docs []map[string]interface{}
 	for {
 		var prefix map[string]interface{}
 		_, err := cursor.ReadDocument(ctx, &prefix)
@@ -66,6 +66,19 @@ func (a *arangoDB) loadInitialPrefixes(ctx context.Context) error {
 				break
 			}
 			return fmt.Errorf("error reading prefix document: %w", err)
+		}
+		docs = append(docs, prefix)
+	}
+
+	// ls_prefix keeps every advertisement GoBMP sent. Choose the ones the graphs are built from.
+	selected := selectPrefixDocs(docs)
+	glog.Infof("Selected %d of %d ls_prefix documents for the IGP graphs", len(selected), len(docs))
+
+	count := 0
+	for _, prefix := range docs {
+		if key, _ := prefix["_key"].(string); !selected[key] {
+			glog.V(8).Infof("Skipping prefix %s: leaked copy or duplicate of the same router's advertisement", key)
+			continue
 		}
 
 		if err := a.processInitialPrefix(ctx, prefix); err != nil {
@@ -257,12 +270,18 @@ func (a *arangoDB) addPrefixMetadataToNode(ctx context.Context, node map[string]
 		}
 	}
 
-	// Check if prefix already exists (avoid duplicates)
+	// Check if prefix already exists (avoid duplicates). The same prefix advertised at both IS-IS
+	// levels has two _keys, so compare prefix and length as well.
 	prefixKey := prefixMeta["_key"].(string)
 	for _, existing := range prefixes {
 		if existingMap, ok := existing.(map[string]interface{}); ok {
 			if existingKey, ok := existingMap["_key"].(string); ok && existingKey == prefixKey {
 				glog.V(9).Infof("Prefix %s already exists in node %s metadata", prefixKey, nodeKey)
+				return nil
+			}
+			if existingMap["prefix"] == prefixMeta["prefix"] && existingMap["prefix_len"] == prefixMeta["prefix_len"] {
+				glog.V(9).Infof("Prefix %s/%v already in node %s metadata under another key, skipping %s",
+					prefixMeta["prefix"], prefixMeta["prefix_len"], nodeKey, prefixKey)
 				return nil
 			}
 		}

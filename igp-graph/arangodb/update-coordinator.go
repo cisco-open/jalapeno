@@ -345,8 +345,10 @@ func (uc *UpdateCoordinator) processPrefixAddUpdate(ctx context.Context, key str
 		return nil
 	}
 
-	// Process the prefix using our strategy
-	return uc.db.processInitialPrefix(ctx, prefixData)
+	// Several raw documents can describe one prefix (a leaked copy, or the same router at both IS-IS
+	// levels), so rebuild the graph entries for the whole group, not just this document.
+	prefix, _ := prefixData["prefix"].(string)
+	return uc.db.reconcilePrefixGroup(ctx, prefix, prefixData["prefix_len"], prefixData["domain_id"], "")
 }
 
 func (uc *UpdateCoordinator) processPrefixDeletion(ctx context.Context, key string) error {
@@ -369,51 +371,13 @@ func (uc *UpdateCoordinator) processPrefixDeletion(ctx context.Context, key stri
 		return nil
 	}
 
-	// Extract prefix length to determine processing strategy
-	prefixLen, ok := prefixData["prefix_len"].(float64)
-	if !ok {
-		return fmt.Errorf("invalid prefix_len in prefix %s", key)
+	if err := uc.db.removePrefixFromGraph(ctx, prefixData); err != nil {
+		return err
 	}
 
-	// Determine IPv4 vs IPv6 based on MTID
-	isIPv6 := false
-	if mtidTLV, exists := prefixData["mt_id_tlv"]; exists {
-		if mtidArray, ok := mtidTLV.([]interface{}); ok {
-			for _, mtObj := range mtidArray {
-				if mtMap, ok := mtObj.(map[string]interface{}); ok {
-					if mtid, ok := mtMap["mt_id"].(float64); ok && mtid == 2 {
-						isIPv6 = true
-						break
-					}
-				}
-			}
-		} else if mtidObj, ok := mtidTLV.(map[string]interface{}); ok {
-			if mtid, ok := mtidObj["mt_id"].(float64); ok && mtid == 2 {
-				isIPv6 = true
-			}
-		}
-	}
-
-	// Apply deletion strategy based on prefix length
-	if isIPv6 {
-		if int32(prefixLen) == 128 {
-			// Remove from node metadata
-			return uc.db.removePrefixFromNodeMetadata(ctx, prefixData)
-		} else if int32(prefixLen) != 126 && int32(prefixLen) != 127 {
-			// Remove vertex edges
-			return uc.db.removePrefixVertex(ctx, prefixData, true)
-		}
-	} else {
-		if int32(prefixLen) == 32 {
-			// Remove from node metadata
-			return uc.db.removePrefixFromNodeMetadata(ctx, prefixData)
-		} else if int32(prefixLen) != 30 && int32(prefixLen) != 31 {
-			// Remove vertex edges
-			return uc.db.removePrefixVertex(ctx, prefixData, false)
-		}
-	}
-
-	return nil
+	// A copy that was skipped because this document existed may now need to be used.
+	prefix, _ := prefixData["prefix"].(string)
+	return uc.db.reconcilePrefixGroup(ctx, prefix, prefixData["prefix_len"], prefixData["domain_id"], key)
 }
 
 func (uc *UpdateCoordinator) cleanupDeletedPrefix(ctx context.Context, key string) error {
@@ -441,6 +405,13 @@ func (uc *UpdateCoordinator) cleanupDeletedPrefix(ctx context.Context, key strin
 
 	// Note: We can't clean up node metadata without knowing which node it belonged to
 	// This is acceptable as the metadata cleanup will happen when nodes are updated
+
+	// The key still names the prefix, so other advertisements of it can be reconsidered.
+	if prefix, prefixLen, domainID, ok := parsePrefixKey(key); ok {
+		if err := uc.db.reconcilePrefixGroup(ctx, prefix, prefixLen, domainID, key); err != nil {
+			glog.Warningf("Failed to reconcile prefix %s after deletion of %s: %v", prefix, key, err)
+		}
+	}
 
 	glog.V(7).Infof("Best-effort cleanup completed for prefix %s", key)
 	return nil

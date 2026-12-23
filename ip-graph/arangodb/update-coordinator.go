@@ -385,7 +385,9 @@ func (uc *UpdateCoordinator) checkIGPPrefixConflict(ctx context.Context, prefix 
 	return cursor.HasMore(), nil
 }
 
-// findLSPrefixEntry finds the corresponding ls_prefix entry for conflict resolution
+// findLSPrefixEntry finds the corresponding ls_prefix entry for conflict resolution.
+// ls_prefix keeps IS-IS prefixes that were leaked between levels (R flag set), so an entry without
+// the flag, the one the originating router advertised, is preferred.
 func (uc *UpdateCoordinator) findLSPrefixEntry(ctx context.Context, prefix string, prefixLen uint32, isIPv4 bool) (map[string]interface{}, error) {
 	// Build query based on IP version
 	var mtidFilter string
@@ -399,6 +401,7 @@ func (uc *UpdateCoordinator) findLSPrefixEntry(ctx context.Context, prefix strin
 		FOR ls IN ls_prefix
 		%s
 		FILTER ls.prefix == @prefix AND ls.prefix_len == @prefixLen
+		SORT ls.prefix_attr_tlvs.flags.r_flag ASC
 		LIMIT 1
 		RETURN ls
 	`, mtidFilter)
